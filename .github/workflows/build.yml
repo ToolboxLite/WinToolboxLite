@@ -1,0 +1,56 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            make
+
+      - name: Install Inno Setup if missing
+        shell: pwsh
+        run: |
+          $dirs = foreach ($v in 7, 6) { "$env:ProgramFiles\Inno Setup $v"; "${env:ProgramFiles(x86)}\Inno Setup $v" }
+          if (-not ($dirs | Where-Object { Test-Path "$_\ISCC.exe" })) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then set -- --tag "$GITHUB_REF_NAME"; fi
+          sh ./build.sh --package "$@"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WinToolboxLite
+          path: |
+            dist/
+            build/WinToolboxLite.exe
+            build/tools.ini
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
